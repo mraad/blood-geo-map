@@ -37,3 +37,4 @@ uv run tools/browser_test.py                   # the page in Chrome
 - The engine uses about 550 MB of memory with this data.
 - `BaseLayerViewGL2D` is for the 2D map only. A 3D scene needs a `RenderNode`.
 - `web/vendor/` is Blood's browser host (MIT) with small patches, for this version of Blood only.
+- `panel/frame.blood` is from Blood too (MIT, [LICENSE-BLOOD.txt](LICENSE-BLOOD.txt)). The map data isn't in this repository.

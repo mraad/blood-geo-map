@@ -1,5 +1,5 @@
 /// `panel`: the controls beside the map, drawn by Blood's `ui` package. `frame.blood` and the browser host come from Blood 0.0.28
-/// (MIT, tools/build.sh).
+/// (MIT, LICENSE-BLOOD.txt; tools/build.sh).
 Package {
     name: "panel"
     src: "."
