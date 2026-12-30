@@ -1,0 +1,1 @@
+- The map filled only half of the window in the real Chrome, and I fixed another gap that I could reproduce in a clean browser. Rule: a layout report that a clean browser does not show means a difference of the real browser (extensions add elements to the body); compare that first, and ask for a picture before a fix.

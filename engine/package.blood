@@ -1,0 +1,11 @@
+/// `engine`: reads GeoParquet and finds the zone of each point, for the Web Worker. No host access.
+Package {
+    name: "engine"
+    src: "."
+    deps: [
+        // The tag v0.5.2. `.Scheduler` is for its joins on threads, which the engine doesn't use.
+        Dep { name: "geo", caps: [.Scheduler], source: .Git { url: "https://github.com/mraad/blood-geo.git", rev: "53ddd8583455569c689eea2e650811f9fd91f21a", path: "geo" } },
+        Dep { name: "parquet", source: .Blood },
+    ]
+    ffi: Ffi { symbols: ["engine_*"] }
+}

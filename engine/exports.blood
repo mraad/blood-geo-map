@@ -1,0 +1,56 @@
+/// The functions that JavaScript calls. A handle is an [[Engine]] that stays between calls.
+namespace engine
+
+@export("engine_new")
+pub fn engine_new() -> u64 { std.hot.box_new<Engine>(Engine.new()) }
+
+/// The number of zones, or [[NONE]] if the file can't be read.
+@export("engine_read_zones")
+pub fn engine_read_zones(handle: u64, file: [u8]) -> u32 {
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return NONE }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    if (try e.read_zones(file)) is .Ok(_) { e.zones.len().to_u32() } else { NONE }
+}
+
+/// The number of points, or [[NONE]] if the file can't be read.
+@export("engine_read_points")
+pub fn engine_read_points(handle: u64, file: [u8]) -> u32 {
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return NONE }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    if (try e.read_points(file)) is .Ok(_) { e.xs.len().to_u32() } else { NONE }
+}
+
+@export("engine_locate")
+pub fn engine_locate(handle: u64, x: f64, y: f64) -> u32 {
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return NONE }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    e.locate(x, y) ?? NONE
+}
+
+@export("engine_locate_all")
+pub fn engine_locate_all(handle: u64, mut out: [u32]) -> u32 {
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return NONE }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    let n = out.len()
+    e.locate_all(mut out[0u64..n])
+}
+
+/// Writes the name of a zone in UTF-8, and gives its length. 0 if there is no such zone, or no room for the name.
+@export("engine_name")
+pub fn engine_name(handle: u64, zone: u32, mut out: [u8]) -> u32 {
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return 0u32 }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    let z = zone.to_u64()
+    if z >= e.names.len() || e.names[z].len() > out.len() { return 0u32 }
+    for i in 0..e.names[z].len() { out[i] = e.names[z][i] }
+    e.names[z].len().to_u32()
+}
+
+/// Writes 4 numbers for each point ([[Engine.positions]]), and gives the number of points.
+@export("engine_positions")
+pub fn engine_positions(handle: u64, mut out: [f32]) -> u32 {
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return NONE }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    let n = out.len()
+    e.positions(mut out[0u64..n])
+}

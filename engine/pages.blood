@@ -1,0 +1,123 @@
+/// Reads one column of a Parquet file: PLAIN values without nulls, in version 1 pages, with GZIP or no compression.
+/// `tools/data.py` writes such files. `pkg/parquet` reads the metadata, but in Blood 0.0.28 it has no function that returns a column.
+namespace engine
+
+pub enum ReadError { Metadata, Layout, Gzip, Shape }
+
+/// The most bytes of one page.
+priv const MAX_PAGE: u64 = 268435456
+
+/// The parts of a page header that this reader needs.
+struct PageHead { kind: u64 = 0, packed: u64 = 0, plain: u64 = 0, values: u64 = 0, encoding: u64 = 0 }
+
+fn byte_at(b: [u8], mut at: u64) -> u8 fails { ReadError } {
+    if at >= b.len() { fail .Layout }
+    at += 1
+    b[at - 1]
+}
+
+fn varint(b: [u8], mut at: u64) -> u64 fails { ReadError } {
+    let n: u64 = 0
+    for shift in 0..9u64 {
+        let c = byte_at(b, mut at)?.to_u64()
+        n = n | ((c & 127) << (7 * shift))
+        if c < 128 { return n }
+    }
+    fail .Layout
+}
+
+/// A number of the compact protocol of Thrift. The numbers that are needed here aren't negative.
+fn number(b: [u8], mut at: u64) -> u64 fails { ReadError } {
+    let n = varint(b, mut at)?
+    if n % 2 == 1 { fail .Layout }
+    n / 2
+}
+
+fn skip(b: [u8], mut at: u64, kind: u64, depth: u64) fails { ReadError } {
+    if depth == 0 { fail .Layout }
+    match kind {
+        1 | 2 => {}
+        3 => { let _ = byte_at(b, mut at)? }
+        4 | 5 | 6 => { let _ = varint(b, mut at)? }
+        8 => {
+            let n = varint(b, mut at)?
+            if n > b.len() - at { fail .Layout }
+            at += n
+        }
+        12 => {
+            let id: u64 = 0
+            while field(b, mut at, mut id)? is .Some(k) { skip(b, mut at, k, depth - 1)? }
+        }
+        _ => { fail .Layout }
+    }
+}
+
+/// The type of the next field of a struct, and `id` becomes its number. None at the end.
+fn field(b: [u8], mut at: u64, mut id: u64) -> Option<u64> fails { ReadError } {
+    let c = byte_at(b, mut at)?.to_u64()
+    if c == 0 { return .None }
+    id = if c / 16 > 0 { id + c / 16 } else { number(b, mut at)? }
+    .Some(c % 16)
+}
+
+fn page_head(b: [u8], mut at: u64) -> PageHead fails { ReadError } {
+    let h = PageHead {}
+    let id: u64 = 0
+    while field(b, mut at, mut id)? is .Some(kind) {
+        if id == 1 { h.kind = number(b, mut at)? }
+        else if id == 2 { h.plain = number(b, mut at)? }
+        else if id == 3 { h.packed = number(b, mut at)? }
+        else if id == 5 && kind == 12 {
+            let inner: u64 = 0
+            while field(b, mut at, mut inner)? is .Some(k) {
+                if inner == 1 { h.values = number(b, mut at)? }
+                else if inner == 2 { h.encoding = number(b, mut at)? }
+                else { skip(b, mut at, k, 8)? }
+            }
+        } else { skip(b, mut at, kind, 8)? }
+    }
+    h
+}
+
+/// Calls `each` with the bytes of every value of a BYTE_ARRAY column, in order.
+pub fn each_value(file: [u8], name: str, each: [u8] -> () fails E) fails { E, ReadError } {
+    let .Ok(meta) = try parquet.read_metadata_slice(file) else { fail .Metadata }
+    let .Ok(c) = try parquet.find_column(meta, name) else { fail .Metadata }
+    if meta.leaves[c].phys_type != .ByteArray || meta.leaves[c].repetition != .Required { fail .Layout }
+    let page: Vec<u8> = []
+    for g in meta.row_groups {
+        let .Some(m) = g.columns[c].meta_data else { fail .Metadata }
+        if m.data_page_offset < 0 || m.num_values < 0 { fail .Metadata }
+        let at = m.data_page_offset.to_u64()
+        let left = m.num_values.to_u64()
+        while left > 0 {
+            let h = page_head(file, mut at)?
+            if h.kind != 0 || h.encoding != 0 || h.values == 0 || h.values > left || h.plain > MAX_PAGE || at > file.len()
+                || h.packed > file.len() - at { fail .Layout }
+            let packed = file[at..at + h.packed]
+            at += h.packed
+            left -= h.values
+            match m.codec {
+                .Uncompressed => { values(packed, h.values, each)? }
+                .Gzip => {
+                    page.clear()
+                    let .Ok(_) = try std.compress.gzip.decompress_into(packed, h.plain, mut page) else { fail .Gzip }
+                    values(page.view_of(), h.values, each)?
+                }
+                _ => { fail .Layout }
+            }
+        }
+    }
+}
+
+fn values(page: [u8], count: u64, each: [u8] -> () fails E) fails { E, ReadError } {
+    let at: u64 = 0
+    for _ in 0..count {
+        if page.len() - at < 4 { fail .Layout }
+        let n = std.bytes.load_u32_le(page, at).to_u64()
+        at += 4
+        if n > page.len() - at { fail .Layout }
+        each(page[at..at + n])?
+        at += n
+    }
+}

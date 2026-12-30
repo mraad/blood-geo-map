@@ -1,0 +1,33 @@
+/// Numbers as text.
+namespace panel
+
+test "numbers have groups of three digits" {
+    assert grouped(0) == "0" && grouped(999) == "999" && grouped(1000) == "1,000" && grouped(1234567) == "1,234,567"
+    assert tenths(0.0) == "0.0" && tenths(0.96) == "1.0" && tenths(1234.56) == "1,234.6"
+}
+
+test "clear and a new count forget the result, but not during a search" {
+    let s = Model { is_ready: true, total: 1000000, ms: 3.0, inside: 7 }
+    let _ = on(mut s, Msg.Count { ix: 0 }, ui.Cmds.new<Msg>())
+    assert s.count == 100000 && s.ms == 0.0 && s.inside == 0
+    let _ = on(mut s, Msg.Find, ui.Cmds.new<Msg>())
+    assert s.is_busy && s.has_asked
+    let _ = on(mut s, Msg.Clear, ui.Cmds.new<Msg>())
+    let _ = on(mut s, Msg.Count { ix: 2 }, ui.Cmds.new<Msg>())
+    assert s.count == 100000
+    s.is_busy = false
+    s.has_asked = false
+    let _ = on(mut s, Msg.Clear, ui.Cmds.new<Msg>())
+    let _ = on(mut s, Msg.Find, ui.Cmds.new<Msg>())
+    assert s.count == 0 && !s.has_asked
+}
+
+test "a file with fewer points than the choice" {
+    let s = Model { is_ready: true, total: 60000, ms: 3.0 }
+    assert s.shown() == 60000
+    let _ = on(mut s, Msg.Count { ix: 0 }, ui.Cmds.new<Msg>())
+    assert s.shown() == 60000 && s.ms == 3.0
+    s.total = 0
+    let _ = on(mut s, Msg.Find, ui.Cmds.new<Msg>())
+    assert !s.has_asked
+}

@@ -1,0 +1,12 @@
+/// `panel`: the controls beside the map, drawn by Blood's `ui` package. `frame.blood` and the browser host come from Blood 0.0.28
+/// (MIT, tools/build.sh).
+Package {
+    name: "panel"
+    src: "."
+    deps: [
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] },
+        Dep { name: "ui.web", source: .Blood },
+        Dep { name: "ui.tokens", source: .Blood },
+    ]
+    ffi: Ffi { symbols: ["open_surface", "close_surface", "step_surface", "edit_surface", "read_surface_*", "panel_*"] }
+}

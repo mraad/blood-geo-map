@@ -1,0 +1,73 @@
+/// How JavaScript tells the panel what happened, and asks what to do. Text is UTF-8.
+namespace panel
+
+priv fn change(handle: u64, f: (mut Model) -> () from { f }) {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
+    f(mut s.model)
+    s.surface.win.invalidate()
+    std.hot.box_put<State>(handle, move s)
+}
+
+priv fn text_of(b: [u8]) -> str { b.to_vec().to_str() ?? "" }
+
+@export("panel_status")
+pub fn panel_status(handle: u64, text: [u8]) { change(handle) { mut m => m.status = text_of(text) } }
+
+/// All points of the file are loaded.
+@export("panel_ready")
+pub fn panel_ready(handle: u64, total: u32) {
+    change(handle) { mut m =>
+        m.total = total.to_u64()
+        m.is_ready = true
+    }
+}
+
+@export("panel_here")
+pub fn panel_here(handle: u64, name: [u8], us: f64) {
+    change(handle) { mut m =>
+        m.here = text_of(name)
+        m.here_us = us
+    }
+}
+
+/// A result without rows. `panel_row` adds them, the largest first.
+@export("panel_found")
+pub fn panel_found(handle: u64, inside: u32, ms: f64) {
+    change(handle) { mut m =>
+        m.forget()
+        m.inside = inside.to_u64()
+        m.ms = ms
+        m.is_busy = false
+    }
+}
+
+/// The search failed. The page shows why.
+@export("panel_failed")
+pub fn panel_failed(handle: u64) { change(handle) { mut m => m.is_busy = false } }
+
+@export("panel_row")
+pub fn panel_row(handle: u64, name: [u8], zone: u32, count: u32) {
+    change(handle) { mut m => m.rows.push(Row { name: text_of(name), zone, count: count.to_u64() }) }
+}
+
+/// The number of points on the map.
+@export("panel_count")
+pub fn panel_count(handle: u64) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.shown().to_u32()
+}
+
+/// Bit 0: find the zones. Bit 1: the zones are visible. Bit 2: the points are visible. Bit 3: the splash screen is open.
+@export("panel_take")
+pub fn panel_take(handle: u64) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let bits: u32 = 0
+    if s.model.has_asked { bits += 1 }
+    if s.model.has_zones { bits += 2 }
+    if s.model.has_points { bits += 4 }
+    if s.model.has_intro { bits += 8 }
+    s.model.has_asked = false
+    bits
+}

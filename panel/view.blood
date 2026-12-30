@@ -1,0 +1,254 @@
+/// What the panel shows, and what its controls ask for.
+namespace panel
+
+@derive(Copy)
+pub enum Msg { Find, Clear, Zones, Points, Intro, Count { ix: u64 } }
+
+/// The choices for the number of points. The input is in random order, so the first ones are a fair sample.
+priv const COUNTS: [u64; 3] = [100000, 500000, 1000000]
+
+pub struct Row { name: str, zone: u32, count: u64 }
+
+pub struct Model {
+    status: str = "Reading the GeoParquet files"
+    /// The zone under the pointer, and the time of that one question.
+    here: str = ""
+    here_us: f64 = 0.0
+    is_ready: bool = false
+    is_busy: bool = false
+    /// The splash screen is open.
+    has_intro: bool = true
+    /// The points that the user wants on the map. 0 after "Clear".
+    count: u64 = 1000000
+    /// The points in the file. 0 until it is loaded.
+    total: u64 = 0
+    inside: u64 = 0
+    ms: f64 = 0.0
+    rows: Vec<Row> = []
+    has_zones: bool = true
+    has_points: bool = true
+    /// JavaScript has to find the zones. `panel_take` empties it.
+    has_asked: bool = false
+}
+
+/// The points on the map: a file can have fewer than the user wants.
+pub fn Model.shown(s: Model) -> u64 { std.num.min(s.count, s.total) }
+
+pub fn Model.forget(mut s: Model) {
+    s.ms = 0.0
+    s.inside = 0
+    s.rows.clear()
+}
+
+/// 1234567 as "1,234,567".
+pub fn grouped(n: u64) -> str {
+    let s = "$n"
+    let out = std.bytes.Bytes.with_capacity(s.len() + 6)
+    for i in 0..s.len() {
+        if i > 0 && (s.len() - i) % 3 == 0 { out.push_str(",") }
+        out.push_byte(s.byte(i))
+    }
+    out.to_str() ?? ""
+}
+
+/// With one digit after the point.
+pub fn tenths(x: f64) -> str {
+    let t = (x * 10.0 + 0.5).floor().to_u64()
+    "${grouped(t / 10)}.${t % 10}"
+}
+
+/// The color of a zone, by the formula of the shader in `web/points.js`.
+fn zone_color(zone: u32) -> ui.Color {
+    let hue = zone.to_f64() * 0.61803
+    hue = hue - hue.floor()
+    ui.Color.srgb(channel(hue), channel(hue + 0.33), channel(hue + 0.67), 1.0)
+}
+
+priv fn channel(turn: f64) -> u8 { ((0.55 + 0.45 * (6.2832 * turn).cos()) * 255.0).to_u8() }
+
+@derive(Copy)
+priv struct Look { title: ui.StyleId, plain: ui.StyleId, quiet: ui.StyleId, big: ui.StyleId, hair: ui.StyleId }
+
+priv fn look(mut v: ui.View<Msg>) -> Look {
+    let t = ui.kit.kit_theme(.Dark)
+    Look {
+        title: v.style(ui.Style { font: ui.Font.sized(20.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+        plain: v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(t.text) })
+        quiet: v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(t.muted) })
+        big: v.style(ui.Style { font: ui.Font.sized(32.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+        hair: v.style(ui.Style { bg: .Some(t.text.with_alpha(0.08)) })
+    }
+}
+
+priv const SIDE: f32 = 320.0
+priv const PAD: f32 = 20.0
+
+pub fn draw(s: Model, mut v: ui.View<Msg>) {
+    let w = v.width()
+    let l = look(mut v)
+    if !s.has_intro {
+        side(s, mut v, l, w)
+        return
+    }
+    // The page gives the canvas the whole window while the splash screen is open.
+    v.stack("all", ui.Box.fill()) { mut v =>
+        if w > 720.0 { side(s, mut v, l, SIDE) }
+        intro(s, mut v, l, w)
+    }
+}
+
+priv fn side(s: Model, mut v: ui.View<Msg>, l: Look, width: f32) {
+    let inner = width - 2.0 * PAD
+    v.col("side", ui.Box { w: .Fixed { pt: width }, h: .Fill, gap: 20.0, pad: ui.Insets.all(PAD) }) { mut v =>
+        v.col("head", ui.Box { gap: 4.0 }) { mut v =>
+            v.text("title", "Which time zone?", l.title)
+            prose(mut v, "status", s.status, ui.Font.sized(12.0, ui.FACE_REGULAR), l.quiet, inner)
+        }
+        v.col("points", ui.Box { gap: 8.0 }) { mut v =>
+            v.text("label", "Points on the map", l.quiet)
+            let choice = COUNTS.len()
+            for i in 0..COUNTS.len() { if COUNTS[i] == s.count { choice = i } }
+            ui.kit.segments(mut v, "count", ["100,000", "500,000", "1,000,000"], choice, inner, .Dark) { ix => Msg.Count { ix } }
+            v.row("do", ui.Box { gap: 8.0 }) { mut v =>
+                ui.kit.button(mut v, "find", if s.is_busy { "Finding" } else { "Find time zones" },
+                    ui.kit.ButtonStyle { kind: .Primary, size: .Lg, fill: true, disabled: !s.is_ready || s.is_busy || s.shown() == 0 }, .Dark, Msg.Find)
+                ui.kit.button(mut v, "clear", "Clear",
+                    ui.kit.ButtonStyle { size: .Lg, disabled: !s.is_ready || s.is_busy || s.shown() == 0 }, .Dark, Msg.Clear)
+            }
+        }
+        ui.kit.card(mut v, "here", 12.0, 4.0, 8.0, .Dark) { mut v =>
+            v.text_box("name", if s.here.is_empty() { "Move the pointer over the map" } else { s.here }, .Fill, .Hug, l.plain)
+            v.text_box("time", if s.here_us > 0.0 { "Under the pointer, found in ${tenths(s.here_us)} µs" } else { "Its time zone shows here" }, .Fill, .Hug, l.quiet)
+        }
+        if s.ms > 0.0 { result(s, mut v, l, inner) }
+        v.spacer("push", .Fill, .Fill)
+        v.col("foot", ui.Box { gap: 8.0 }) { mut v =>
+            ui.kit.card(mut v, "layers", 0.0, 0.0, 8.0, .Dark) { mut v =>
+                ui.kit.switch(mut v, "show-zones", "Zones", s.has_zones, Msg.Zones, .Dark)
+                v.rect("line", ui.Box { style: l.hair, h: .Fixed { pt: 1.0 } })
+                ui.kit.switch(mut v, "show-points", "Points", s.has_points, Msg.Points, .Dark)
+            }
+            ui.kit.button(mut v, "about", "About this map", ui.kit.ButtonStyle { kind: .Ghost, fill: true }, .Dark, Msg.Intro)
+        }
+    }
+}
+
+priv fn result(s: Model, mut v: ui.View<Msg>, l: Look, inner: f32) {
+    let t = ui.kit.kit_theme(.Dark)
+    let number = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(t.muted), text_align: .Some(.Right) })
+    v.col("result", ui.Box { gap: 16.0 }) { mut v =>
+        v.col("sum", ui.Box { gap: 4.0 }) { mut v =>
+            v.text_box("ms", "${grouped((s.ms + 0.5).floor().to_u64())} ms", .Fill, .Hug, l.big)
+            v.text_box("inside", "${grouped(s.inside)} of ${grouped(s.shown())} points are in a zone", .Fill, .Hug, l.quiet)
+        }
+        v.col("rows", ui.Box { gap: 12.0 }) { mut v =>
+            for i in 0..s.rows.len() {
+                let color = zone_color(s.rows[i].zone)
+                v.col_ix(i, ui.Box { gap: 4.0 }) { mut v =>
+                    v.row("line", ui.Box { w: .Fill }) { mut v =>
+                        v.text_box("zone", s.rows[i].name, .Fixed { pt: inner - 80.0 }, .Hug, l.plain)
+                        // In the rest of the row: a box of its own width cuts the last digit.
+                        v.text_box("n", grouped(s.rows[i].count), .Fill, .Hug, number)
+                    }
+                    // The bar has the color of the zone on the map, so these rows are also its legend.
+                    let bar = v.style(ui.Style { bg: .Some(color), corners: .Capsule })
+                    let share = (s.rows[i].count.to_f64() / s.rows[0].count.to_f64()).to_f32()
+                    v.rect("bar", ui.Box { style: bar, w: .Fixed { pt: std.num.max(4.0, inner * share) }, h: .Fixed { pt: 4.0 } })
+                }
+            }
+        }
+    }
+}
+
+priv fn intro(s: Model, mut v: ui.View<Msg>, l: Look, width: f32) {
+    let t = ui.kit.kit_theme(.Dark)
+    let scrim = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(t.bg.with_alpha(0.62)) })
+    let sheet = v.style(ui.Style { overlay: true, bg: .Some(t.surface), radius: 14.0, border_w: 1.0, border: .Some(t.text.with_alpha(0.1)), pad: ui.Insets.all(28.0) })
+    let title = v.style(ui.Style { font: ui.Font.sized(21.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+    let lead_font = ui.Font.sized(14.0, ui.FACE_REGULAR)
+    let lead = v.style(ui.Style { font: lead_font, color: .Some(t.muted) })
+    let sheet_w = std.num.min(480.0, width - 32.0)
+    let inner = sheet_w - 58.0
+    v.stack("intro", ui.Box { style: scrim, w: .Fill, h: .Fill }) { mut v =>
+        v.col("middle", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            v.col("sheet", ui.Box { style: sheet, w: .Fixed { pt: sheet_w }, h: .Hug, gap: 20.0 }) { mut v =>
+                v.describe_dialog()
+                v.key(.Escape, ui.Mods {}, Msg.Intro)
+                v.col("words", ui.Box { gap: 8.0 }) { mut v =>
+                    prose(mut v, "title", "Which time zone is each point in?", ui.Font.sized(21.0, ui.FACE_SEMIBOLD), title, inner)
+                    prose(mut v, "lead", "This map answers that for up to 1,000,000 points at once. All of the geometry runs in your browser, not on a server.", lead_font, lead, inner)
+                }
+                v.col("steps", ui.Box { gap: 14.0 }) { mut v =>
+                    step(mut v, l, "read", "Blood reads the shapes", "Compiled to WebAssembly, it opens two GeoParquet files: the time zones of the world, and the points.", inner)
+                    step(mut v, l, "draw", "ArcGIS draws the map", "The zones are a ParquetLayer. The points go from Blood's memory to the graphics card.", inner)
+                    step(mut v, l, "find", "You ask for the zones", "Choose how many points, then press Find time zones. Each point gets the color of its zone.", inner)
+                }
+                v.row("end", ui.Box { gap: 16.0, align: .Center }) { mut v =>
+                    v.text_box("status", if s.is_ready { "Data loaded" } else { "Loading the data" }, .Fill, .Hug, l.quiet)
+                    // A fixed width: the button measures its label a little too narrow, and cuts it.
+                    v.row("go", ui.Box { w: .Fixed { pt: 140.0 } }) { mut v =>
+                        ui.kit.button(mut v, "open", "Open the map", ui.kit.ButtonStyle { kind: .Primary, size: .Lg, fill: true }, .Dark, Msg.Intro)
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn step(mut v: ui.View<Msg>, l: Look, key: str, name: str, words: str, width: f32) {
+    v.col(key, ui.Box { gap: 4.0 }) { mut v =>
+        v.text_box("name", name, .Fill, .Hug, l.plain)
+        prose(mut v, "words", words, ui.Font.sized(12.0, ui.FACE_REGULAR), l.quiet, width)
+    }
+}
+
+/// Text in lines of at most `width`: `text_box` cuts what doesn't fit.
+priv fn prose(mut v: ui.View<Msg>, key: str, words: str, font: ui.Font, style: ui.StyleId, width: f32) {
+    let lines: Vec<str> = []
+    let line = ""
+    for word in words.split(" ") {
+        let longer = if line.is_empty() { word.clone() } else { "$line $word" }
+        if !line.is_empty() && v.measure_text(longer, font) > width {
+            lines.push(line)
+            line = word.clone()
+        } else {
+            line = longer
+        }
+    }
+    lines.push(line)
+    v.col(key, ui.Box { gap: 4.0 }) { mut v =>
+        for i in 0..lines.len() {
+            v.row_ix(i, ui.Box {}) { mut v => v.text_box("line", lines[i], .Fill, .Hug, style) }
+        }
+    }
+}
+
+pub fn on(mut s: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match msg {
+        Msg.Find => {
+            if s.is_ready && !s.is_busy && s.shown() > 0 {
+                s.is_busy = true
+                s.has_asked = true
+            }
+        }
+        // Not during a search: its answer belongs to the points that it started with.
+        Msg.Count { ix } => {
+            if !s.is_busy && ix < COUNTS.len() && COUNTS[ix] != s.count {
+                let before = s.shown()
+                s.count = COUNTS[ix]
+                // The page keeps the colors too if the points stay the same.
+                if s.shown() != before { s.forget() }
+            }
+        }
+        Msg.Clear => {
+            if !s.is_busy {
+                s.count = 0
+                s.forget()
+            }
+        }
+        Msg.Zones => { s.has_zones = !s.has_zones }
+        Msg.Points => { s.has_points = !s.has_points }
+        Msg.Intro => { s.has_intro = !s.has_intro }
+    }
+    cmds
+}

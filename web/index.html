@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Which time zone?</title>
+<link rel="icon" href="data:,">
+<script type="module" src="https://js.arcgis.com/5.2/"></script>
+<style>
+  * { box-sizing: border-box }
+  :root { color-scheme: dark; font: 14px/1.5 system-ui, sans-serif; color: #e2e4e9; background: #16181d }
+  /* Fixed rows and places: browser extensions add elements to the body, and these must not take space from the map. */
+  body { margin: 0; height: 100dvh; overflow: hidden; display: grid; grid-template: 100dvh / 320px minmax(0, 1fr) }
+  arcgis-map { grid-area: 1 / 2; height: 100% }
+  aside { grid-area: 1 / 1; overflow: auto; background: #1b1d23; border-right: 1px solid #2c3038; position: relative }
+  #surface { position: relative; height: max(100%, 760px); user-select: none; touch-action: pan-y }
+  canvas, #access, #access-overlay, :is(#access, #access-overlay) button { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none }
+  :is(#access, #access-overlay) button { background: none; border: none; padding: 0; color: transparent; border-radius: 6px }
+  :is(#access, #access-overlay) button:focus-visible { outline: 2px solid #ffcb6b; outline-offset: 2px }
+  .pointer-focus button:focus { outline: none }
+  /* Blood draws the splash screen over the whole window. */
+  .intro #surface { position: fixed; inset: 0; z-index: 10; height: auto }
+  #error { z-index: 20; position: absolute; left: 20px; right: 20px; bottom: 20px; margin: 0; padding: 10px 12px; border-radius: 6px; background: #4a1f24; color: #ffd9d9 }
+  @media (max-width: 720px) { body { grid-template: 55dvh 45dvh / minmax(0, 1fr) } arcgis-map { grid-area: 1 / 1 } aside { grid-area: 2 / 1; border-right: 0; border-top: 1px solid #2c3038 } }
+</style>
+<body class="intro">
+<aside aria-label="Controls">
+  <div id="surface" data-height="auto" role="group" aria-label="Time zones">
+    <canvas id="back" aria-hidden="true"></canvas>
+    <canvas id="labels" aria-hidden="true"></canvas>
+    <div id="access"></div>
+  </div>
+  <p id="error" role="alert" hidden></p>
+</aside>
+<arcgis-map basemap="dark-gray-vector" center="10,30" zoom="3">
+  <arcgis-zoom slot="top-left"></arcgis-zoom>
+</arcgis-map>
+<script type="module" src="app.js"></script>
+</html>

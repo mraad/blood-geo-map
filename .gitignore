@@ -1,0 +1,7 @@
+.blood/
+target/
+# Built from the source, or made from data that isn't ours to publish.
+web/*.wasm
+web/data/
+web/vendor/
+__pycache__/

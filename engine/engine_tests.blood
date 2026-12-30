@@ -1,0 +1,51 @@
+/// Damaged files are errors. `tools/test.mjs` checks the answers on real data.
+namespace engine
+
+priv fn head(b: [u8]) -> PageHead fails { ReadError } {
+    let at: u64 = 0
+    page_head(b, mut at)?
+}
+
+test "a page header, with a field that is skipped" {
+    // Type 0, 9 bytes, 7 bytes, a page of 3 PLAIN values, with levels and statistics.
+    let b: [u8; 21] = [0x15, 0, 0x15, 18, 0x15, 14, 0x2c, 0x15, 6, 0x15, 0, 0x15, 6, 0x15, 6, 0x1c, 0x36, 0, 0, 0, 0]
+    let h = head(b)?
+    assert h.kind == 0 && h.plain == 9 && h.packed == 7 && h.values == 3 && h.encoding == 0
+    for n in 0..20 { assert (try head(b[0..n])).is_err() }
+}
+
+test "values that are cut are an error" {
+    let page: [u8; 11] = [2, 0, 0, 0, 65, 66, 1, 0, 0, 0, 67]
+    let total: u64 = 0
+    values(page, 2) { b => total += b.len() }?
+    assert total == 3
+    for n in 0..11 { assert (try values(page[0..n], 2, { _ => })).is_err() }
+}
+
+test "an empty engine has no zones" {
+    let e = Engine.new()
+    assert e.locate(0.0, 0.0).is_none()
+    assert (try e.read_zones([])).is_err() && (try e.read_points([])).is_err()
+}
+
+test "without points, the result is no zone" {
+    let out: [u32; 3] = [7, 8, 9]
+    assert Engine.new().locate_all(mut out) == 0
+    for z in out { assert z == NONE }
+}
+
+test "positions in Web Mercator" {
+    let e = Engine.new()
+    e.xs = [0.0, 180.0, -90.0, 0.0]
+    e.ys = [0.0, 45.0, -45.0, 90.0]
+    let out: [f32; 16] = [0.0; 16]
+    assert e.positions(mut out) == 4
+    let half = 20037508.342789244
+    let x: [f64; 4] = [0.0, half, -half / 2.0, 0.0]
+    // 45 degrees, and the pole at the edge of the map.
+    let y: [f64; 4] = [0.0, 5621521.486192066, -5621521.486192066, half]
+    for i in 0..4u64 {
+        assert (out[4 * i].to_f64() + out[4 * i + 2].to_f64() - x[i]).abs() < 0.001
+        assert (out[4 * i + 1].to_f64() + out[4 * i + 3].to_f64() - y[i]).abs() < 0.001
+    }
+}
