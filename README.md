@@ -4,6 +4,8 @@ A map that finds the time zone of 100,000, 500,000 or 1,000,000 points in the br
 
 ![The map after the search: each point has the color of its zone](docs/app.png)
 
+[Where did the gray points go?](https://thunderheadxpler.blogspot.com/2026/12/finding-time-zone-of-million-points-in.html) Most fall at sea, outside the polygons in this time-zone dataset.
+
 - `engine/`: [`geo`](https://github.com/mraad/blood-geo) 0.5.2 and a small GeoParquet reader in Blood, as WebAssembly. It runs in a Web Worker.
 - `panel/`: the controls and the splash screen, drawn by Blood's own `ui` package, also as WebAssembly.
 - `web/`: ArcGIS Maps SDK for JavaScript 5.2 from its CDN. A `ParquetLayer` draws the zones, and `points.js` draws the points in WebGL.
